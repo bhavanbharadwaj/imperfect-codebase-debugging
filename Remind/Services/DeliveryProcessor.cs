@@ -16,6 +16,7 @@ public sealed class DeliveryProcessor
     private readonly IClock _clock;
     private readonly DeliveryOptions _options;
     private readonly ILogger<DeliveryProcessor> _logger;
+    private readonly SemaphoreSlim _tickGate = new(1, 1);
 
     public DeliveryProcessor(
         IReminderRepository repository,
@@ -33,6 +34,24 @@ public sealed class DeliveryProcessor
 
     public async Task<int> ProcessDueAsync(CancellationToken cancellationToken)
     {
+        if (!await _tickGate.WaitAsync(0, cancellationToken))
+        {
+            _logger.LogWarning("Previous delivery tick is still running; skipping this tick");
+            return 0;
+        }
+
+        try
+        {
+            return await ProcessDueCoreAsync(cancellationToken);
+        }
+        finally
+        {
+            _tickGate.Release();
+        }
+    }
+
+    private async Task<int> ProcessDueCoreAsync(CancellationToken cancellationToken)
+    {
         var now = _clock.UtcNow;
         var due = _repository.GetDue(now);
         var delivered = 0;
@@ -46,8 +65,19 @@ public sealed class DeliveryProcessor
                 continue;
             }
 
-            await DeliverAsync(reminder, cancellationToken);
-            Interlocked.Increment(ref delivered);
+            try
+            {
+                await DeliverAsync(reminder, cancellationToken);
+                Interlocked.Increment(ref delivered);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                RecordFailure(reminder, ex);
+            }
         }
 
         if (delivered > 0)
@@ -56,6 +86,23 @@ public sealed class DeliveryProcessor
         }
 
         return delivered;
+    }
+
+    private void RecordFailure(Reminder reminder, Exception ex)
+    {
+        if (reminder.Attempts >= _options.MaxAttempts)
+        {
+            reminder.Status = ReminderStatus.Failed;
+            _repository.Update(reminder);
+            _logger.LogError(ex,
+                "Reminder {ReminderId} failed permanently after {Attempts} attempts",
+                reminder.Id, reminder.Attempts);
+            return;
+        }
+
+        _logger.LogWarning(ex,
+            "Delivery attempt {Attempts} of {MaxAttempts} failed for reminder {ReminderId}; will retry",
+            reminder.Attempts, _options.MaxAttempts, reminder.Id);
     }
 
     private async Task DeliverAsync(Reminder reminder, CancellationToken cancellationToken)

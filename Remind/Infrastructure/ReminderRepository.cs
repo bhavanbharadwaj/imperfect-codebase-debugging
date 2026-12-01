@@ -41,10 +41,13 @@ public sealed class InMemoryReminderRepository : IReminderRepository
 
     public IReadOnlyList<Reminder> GetDue(DateTime utcNow)
     {
-        return _items.Values
-            .Where(r => r.Status == ReminderStatus.Pending && r.DueAtUtc <= utcNow)
-            .OrderBy(r => r.DueAtUtc)
-            .ToList();
+        lock (_items)
+        {
+            return _items.Values
+                .Where(r => r.Status == ReminderStatus.Pending && r.DueAtUtc <= utcNow)
+                .OrderBy(r => r.DueAtUtc)
+                .ToList();
+        }
     }
 
     public void Update(Reminder reminder)
