@@ -138,8 +138,7 @@ public sealed class DeliveryProcessor
             });
         }
 
-        _logger.LogInformation(
-            "Delivered reminder {ReminderId} to {Recipient}: {Message}",
-            reminder.Id, reminder.Recipient, reminder.Message);
+        // Log the id only. Recipient and message are personal data and must not reach the logs.
+        _logger.LogInformation("Delivered reminder {ReminderId}", reminder.Id);
     }
 }
