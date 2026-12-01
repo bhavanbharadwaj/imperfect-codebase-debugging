@@ -5,7 +5,8 @@ public enum ReminderStatus
     Pending,
     Sent,
     Failed,
-    Cancelled
+    Cancelled,
+    Sending
 }
 
 public enum RecurrenceKind

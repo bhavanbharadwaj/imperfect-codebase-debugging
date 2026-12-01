@@ -87,13 +87,11 @@ public sealed class ReminderService
             return Result<ReminderResponse>.NotFound();
         }
 
-        if (reminder.Status != ReminderStatus.Pending)
+        if (!_repository.TryTransition(id, ReminderStatus.Pending, ReminderStatus.Cancelled))
         {
             return Result<ReminderResponse>.Conflict($"Reminder is already {reminder.Status}.");
         }
 
-        reminder.Status = ReminderStatus.Cancelled;
-        _repository.Update(reminder);
         return Result<ReminderResponse>.Ok(ReminderResponse.From(reminder));
     }
 

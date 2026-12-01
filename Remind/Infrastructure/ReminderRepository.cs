@@ -9,6 +9,7 @@ public interface IReminderRepository
     IReadOnlyList<Reminder> ListForUser(string userId);
     IReadOnlyList<Reminder> GetDue(DateTime utcNow);
     void Update(Reminder reminder);
+    bool TryTransition(Guid id, ReminderStatus from, ReminderStatus to);
 }
 
 public sealed class InMemoryReminderRepository : IReminderRepository
@@ -55,6 +56,22 @@ public sealed class InMemoryReminderRepository : IReminderRepository
         lock (_items)
         {
             _items[reminder.Id] = reminder;
+        }
+    }
+
+    // Check and change in one lock. A separate read then write lets two threads both pass the check
+    // (for example Cancel and the delivery worker), and the later write wins.
+    public bool TryTransition(Guid id, ReminderStatus from, ReminderStatus to)
+    {
+        lock (_items)
+        {
+            if (!_items.TryGetValue(id, out var reminder) || reminder.Status != from)
+            {
+                return false;
+            }
+
+            reminder.Status = to;
+            return true;
         }
     }
 }

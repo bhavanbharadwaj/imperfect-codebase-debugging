@@ -34,6 +34,8 @@ public sealed class DeliveryProcessor
 
     public async Task<int> ProcessDueAsync(CancellationToken cancellationToken)
     {
+        // The timer fires every TickSeconds even if the previous tick is still sending.
+        // Skip instead of queueing: anything still due is picked up by the next tick.
         if (!await _tickGate.WaitAsync(0, cancellationToken))
         {
             _logger.LogWarning("Previous delivery tick is still running; skipping this tick");
@@ -60,7 +62,9 @@ public sealed class DeliveryProcessor
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (reminder.Status != ReminderStatus.Pending)
+            // Claim the reminder before the slow send. Pending -> Sending is atomic, so Cancel
+            // cannot succeed once sending has started and a second tick cannot send it again.
+            if (!_repository.TryTransition(reminder.Id, ReminderStatus.Pending, ReminderStatus.Sending))
             {
                 continue;
             }
@@ -72,6 +76,9 @@ public sealed class DeliveryProcessor
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
+                // Shutdown mid-send: release the claim, otherwise the reminder stays in Sending forever.
+                reminder.Status = ReminderStatus.Pending;
+                _repository.Update(reminder);
                 throw;
             }
             catch (Exception ex)
@@ -103,6 +110,8 @@ public sealed class DeliveryProcessor
         _logger.LogWarning(ex,
             "Delivery attempt {Attempts} of {MaxAttempts} failed for reminder {ReminderId}; will retry",
             reminder.Attempts, _options.MaxAttempts, reminder.Id);
+        reminder.Status = ReminderStatus.Pending;
+        _repository.Update(reminder);
     }
 
     private async Task DeliverAsync(Reminder reminder, CancellationToken cancellationToken)
