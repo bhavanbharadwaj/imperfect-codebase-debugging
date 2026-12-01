@@ -27,7 +27,7 @@ public sealed class ReminderValidator
             return $"Message must be at most {MaxMessageLength} characters.";
         }
         
-        if (string.IsNullOrWhiteSpace(request.Recipient) ||  new MailAddress(request.Recipient) == null)
+        if (string.IsNullOrWhiteSpace(request.Recipient) || !MailAddress.TryCreate(request.Recipient, out _))
         {
             return "Recipient is required and must be a valid email address.";
         }

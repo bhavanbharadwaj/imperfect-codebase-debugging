@@ -55,7 +55,7 @@ public sealed class ReminderServiceTests
         _service.Create("ana", Request(Start.AddHours(1)));
         _service.Create("ben", Request(Start.AddHours(2)));
 
-        var page = _service.List("ana", 1, 20);
+        var page = _service.List("ana", 1, 20).Value!;
 
         Assert.Single(page.Items);
         Assert.Equal(1, page.Total);
@@ -69,7 +69,7 @@ public sealed class ReminderServiceTests
             _service.Create("ana", Request(Start.AddHours(i), message: $"m{i}"));
         }
 
-        var second = _service.List("ana", 2, 2);
+        var second = _service.List("ana", 2, 2).Value!;
 
         Assert.Equal(new[] { "m3", "m4" }, second.Items.Select(i => i.Message));
         Assert.Equal(5, second.Total);

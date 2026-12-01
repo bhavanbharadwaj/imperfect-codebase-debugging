@@ -23,13 +23,13 @@ public static class ReminderEndpoints
         group.MapGet("/", (HttpContext http, ReminderService service, int? page, int? pageSize) =>
         {
             if (!TryGetUser(http, out var userId)) return Results.Unauthorized();
-            return Results.Ok(service.List(userId, page ?? 1, pageSize ?? 20));
+            return ToHttp(service.List(userId, page ?? 1, pageSize ?? 20));
         });
 
         group.MapGet("/{id:guid}", (HttpContext http, Guid id, ReminderService service) =>
         {
-            if (!TryGetUser(http, out _)) return Results.Unauthorized();
-            return ToHttp(service.Get(id));
+            if (!TryGetUser(http, out var userId)) return Results.Unauthorized();
+            return ToHttp(service.Get(userId, id));
         });
 
         group.MapDelete("/{id:guid}", (HttpContext http, Guid id, ReminderService service) =>

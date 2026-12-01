@@ -42,17 +42,16 @@ public sealed class ReminderService
         return Result<ReminderResponse>.Ok(ReminderResponse.From(reminder));
     }
 
-    public PagedResponse<ReminderResponse> List(string userId, int page, int pageSize)
+    public Result<PagedResponse<ReminderResponse>> List(string userId, int page, int pageSize)
     {
         if (page < 1)
         {
-            throw new ArgumentException("Page must be greater than 0.", nameof(page));
+            return Result<PagedResponse<ReminderResponse>>.Invalid("Page must be greater than 0.");
         }
 
-        if (pageSize < 1 ||  pageSize > MaxPageSize)
+        if (pageSize < 1 || pageSize > MaxPageSize)
         {
-           throw new ArgumentException($"PageSize must be between 1 and {MaxPageSize}.", nameof(pageSize));
-
+            return Result<PagedResponse<ReminderResponse>>.Invalid($"PageSize must be between 1 and {MaxPageSize}.");
         }
 
         var ordered = _repository.ListForUser(userId)
@@ -66,17 +65,15 @@ public sealed class ReminderService
             .Select(ReminderResponse.From)
             .ToList();
 
-        return new PagedResponse<ReminderResponse>(items, page, pageSize, ordered.Count);
+        return Result<PagedResponse<ReminderResponse>>.Ok(
+            new PagedResponse<ReminderResponse>(items, page, pageSize, ordered.Count));
     }
 
-    public Result<ReminderResponse> Get(Guid id)
+    public Result<ReminderResponse> Get(string userId, Guid id)
     {
-        if (string.IsNullOrWhiteSpace(id.ToString()))
-        {
-            throw new ArgumentException("Id is required.", nameof(id));
-        }
+        IsUserIdValid(userId);
         var reminder = _repository.Find(id);
-        return reminder is null
+        return reminder is null || reminder.UserId != userId
             ? Result<ReminderResponse>.NotFound()
             : Result<ReminderResponse>.Ok(ReminderResponse.From(reminder));
     }
@@ -112,6 +109,11 @@ public sealed class ReminderService
         if (reminder.Status != ReminderStatus.Pending)
         {
             return Result<ReminderResponse>.Conflict($"Reminder is already {reminder.Status}.");
+        }
+
+        if (request.Until.UtcDateTime <= _clock.UtcNow)
+        {
+            return Result<ReminderResponse>.Invalid("Until must be in the future.");
         }
 
         reminder.DueAtUtc = request.Until.UtcDateTime;
