@@ -1,3 +1,5 @@
+using Polly;
+using Polly.Retry;
 using Remind.Domain;
 using Remind.Infrastructure;
 
@@ -7,6 +9,16 @@ public sealed class DeliveryOptions
 {
     public int TickSeconds { get; set; } = 30;
     public int MaxAttempts { get; set; } = 3;
+
+    // Extra calls after the first one, only for TransientDeliveryException. The first call is attempt 1,
+    // so 2 retries means at most 3 calls per delivery.
+    public int MaxTransientRetries { get; set; } = 2;
+
+    // Wait before the first retry. It doubles for each further retry (500 ms, then 1000 ms).
+    public int RetryBaseDelayMilliseconds { get; set; } = 500;
+
+    // Random spread on each wait so many failing reminders don't retry at the same moment.
+    public bool RetryJitter { get; set; } = true;
 }
 
 public sealed class DeliveryProcessor
@@ -17,19 +29,63 @@ public sealed class DeliveryProcessor
     private readonly DeliveryOptions _options;
     private readonly ILogger<DeliveryProcessor> _logger;
     private readonly SemaphoreSlim _tickGate = new(1, 1);
+    private readonly ResiliencePipeline _sendPipeline;
 
+    private static readonly ResiliencePropertyKey<Guid> ReminderIdKey = new("reminder-id");
+
+    // timeProvider is only for the retry waits (Polly needs one). Tests pass a fake so they don't really wait.
     public DeliveryProcessor(
         IReminderRepository repository,
         IReminderSender sender,
         IClock clock,
         DeliveryOptions options,
-        ILogger<DeliveryProcessor> logger)
+        ILogger<DeliveryProcessor> logger,
+        TimeProvider? timeProvider = null)
     {
         _repository = repository;
         _sender = sender;
         _clock = clock;
         _options = options;
         _logger = logger;
+        _sendPipeline = BuildSendPipeline(options, logger, timeProvider);
+    }
+
+    private static ResiliencePipeline BuildSendPipeline(
+        DeliveryOptions options, ILogger<DeliveryProcessor> logger, TimeProvider? timeProvider)
+    {
+        // Polly rejects 0 retries, so "no retries" is an empty pipeline: one call and nothing else.
+        if (options.MaxTransientRetries <= 0)
+        {
+            return ResiliencePipeline.Empty;
+        }
+
+        var builder = new ResiliencePipelineBuilder();
+        if (timeProvider is not null)
+        {
+            builder.TimeProvider = timeProvider;
+        }
+
+        return builder
+            .AddRetry(new RetryStrategyOptions
+            {
+                // Only temporary provider failures are retried here. Everything else fails the call at once.
+                ShouldHandle = new PredicateBuilder().Handle<TransientDeliveryException>(),
+                MaxRetryAttempts = options.MaxTransientRetries,
+                BackoffType = DelayBackoffType.Exponential,
+                Delay = TimeSpan.FromMilliseconds(Math.Max(0, options.RetryBaseDelayMilliseconds)),
+                UseJitter = options.RetryJitter,
+                // Runs only when a retry will happen. The last failure is logged by RecordFailure.
+                // Log the id only: recipient and message are personal data.
+                OnRetry = args =>
+                {
+                    args.Context.Properties.TryGetValue(ReminderIdKey, out var reminderId);
+                    logger.LogWarning(args.Outcome.Exception,
+                        "Transient delivery failure for reminder {ReminderId}; retry {Retry} in {DelayMs} ms",
+                        reminderId, args.AttemptNumber + 1, (int)args.RetryDelay.TotalMilliseconds);
+                    return default;
+                }
+            })
+            .Build();
     }
 
     public async Task<int> ProcessDueAsync(CancellationToken cancellationToken)
@@ -116,8 +172,22 @@ public sealed class DeliveryProcessor
 
     private async Task DeliverAsync(Reminder reminder, CancellationToken cancellationToken)
     {
-        reminder.Attempts++;
-        await _sender.SendAsync(reminder, cancellationToken);
+        // Every real call to the provider counts as one attempt, so the first call is attempt 1 and
+        // a retry is a further attempt. The pipeline repeats the call for transient failures only.
+        var context = ResilienceContextPool.Shared.Get(cancellationToken);
+        context.Properties.Set(ReminderIdKey, reminder.Id);
+        try
+        {
+            await _sendPipeline.ExecuteAsync(async ctx =>
+            {
+                reminder.Attempts++;
+                await _sender.SendAsync(reminder, ctx.CancellationToken);
+            }, context);
+        }
+        finally
+        {
+            ResilienceContextPool.Shared.Return(context);
+        }
 
         var deliveredAt = _clock.UtcNow;
         reminder.Status = ReminderStatus.Sent;
