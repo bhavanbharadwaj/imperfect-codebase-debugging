@@ -7,6 +7,21 @@ public interface IReminderSender
     Task SendAsync(Reminder reminder, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// Thrown by a sender when a failure is temporary and worth retrying (provider busy, timeout, 5xx).
+/// Any other exception is not retried inside the same delivery.
+/// </summary>
+public sealed class TransientDeliveryException : Exception
+{
+    public TransientDeliveryException(string message) : base(message)
+    {
+    }
+
+    public TransientDeliveryException(string message, Exception innerException) : base(message, innerException)
+    {
+    }
+}
+
 public sealed class SenderOptions
 {
     public int DelayMilliseconds { get; set; } = 25;
@@ -31,7 +46,7 @@ public sealed class SimulatedReminderSender : IReminderSender
 
         if (_options.FailureRate > 0 && Random.Shared.NextDouble() < _options.FailureRate)
         {
-            throw new InvalidOperationException($"Provider rejected reminder {reminder.Id}");
+            throw new TransientDeliveryException($"Provider rejected reminder {reminder.Id}");
         }
 
         _logger.LogDebug("Provider accepted reminder {ReminderId}", reminder.Id);

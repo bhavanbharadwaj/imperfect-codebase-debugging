@@ -7,4 +7,8 @@
     <RootNamespace>Remind</RootNamespace>
   </PropertyGroup>
 
+  <ItemGroup>
+    <PackageReference Include="Polly.Core" Version="8.9.1" />
+  </ItemGroup>
+
 </Project>

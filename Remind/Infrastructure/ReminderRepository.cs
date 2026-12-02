@@ -12,15 +12,33 @@ public interface IReminderRepository
     bool TryTransition(Guid id, ReminderStatus from, ReminderStatus to);
 }
 
-public sealed class InMemoryReminderRepository : IReminderRepository
+public class InMemoryReminderRepository : IReminderRepository
 {
     private readonly Dictionary<Guid, Reminder> _items = new();
+
+    // Called inside the lock after every change, so a subclass can save the state.
+    protected virtual void OnChanged(IReadOnlyCollection<Reminder> all)
+    {
+    }
+
+    // Lets a subclass load saved state before the repository is used. Does not call OnChanged.
+    protected void Seed(IEnumerable<Reminder> reminders)
+    {
+        lock (_items)
+        {
+            foreach (var reminder in reminders)
+            {
+                _items[reminder.Id] = reminder;
+            }
+        }
+    }
 
     public void Add(Reminder reminder)
     {
         lock (_items)
         {
             _items[reminder.Id] = reminder;
+            OnChanged(_items.Values);
         }
     }
 
@@ -56,6 +74,7 @@ public sealed class InMemoryReminderRepository : IReminderRepository
         lock (_items)
         {
             _items[reminder.Id] = reminder;
+            OnChanged(_items.Values);
         }
     }
 
@@ -71,6 +90,7 @@ public sealed class InMemoryReminderRepository : IReminderRepository
             }
 
             reminder.Status = to;
+            OnChanged(_items.Values);
             return true;
         }
     }

@@ -60,7 +60,8 @@ curl -X POST localhost:5081/reminders \
 ```
 
 Settings live in `Remind/appsettings.json` (`Delivery:TickSeconds`, `Delivery:MaxAttempts`,
-`Sender:DelayMilliseconds`, `Sender:FailureRate`).
+`Delivery:MaxTransientRetries`, `Delivery:RetryBaseDelayMilliseconds`, `Delivery:RetryJitter`,
+`Sender:DelayMilliseconds`, `Sender:FailureRate`, `Storage:Path`).
 
 ## Product notes
 
